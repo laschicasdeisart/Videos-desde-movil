@@ -366,7 +366,7 @@ for i in range(22):
     add(lambda P, c=c: L3(P[0] - c[0], P[1] - c[1], P[2] - c[2]) - 0.72, c - 0.8, c + 0.8, SILVER, 0.1)
 
 # ================================================================== CABEZA
-HC = (0.0, -1.5, 116.5); HB = (27.5, 24.0, 24.0); HR = 15.0
+HC = (0.0, -1.5, 116.5); HB = (27.5, 24.0, 24.0); HR = 17.0
 
 
 def head(P):
@@ -433,8 +433,8 @@ EC = np.array([-6.0, 6.0, 106.0])
 
 
 def hair_sdf(P):
-    a = ellipsoid(P, (-6.5, 4.5, 114.0), (36.5, 30.0, 35.0))
-    b = ellipsoid(P, (-7.0, 7.5, 94.5), (37.0, 27.5, 27.5))
+    a = rbox(P, (-5.2, 3.0, 113.5), (34.5, 28.5, 34.0), 25.0)
+    b = ellipsoid(P, (-7.0, 7.0, 100.0), (35.5, 26.0, 24.0))
     return smin(a, b, 8.0)
 
 
@@ -442,17 +442,20 @@ def cut_sdf(P):
     """Zona sin pelo: ventana de la cara (raya al lado) + cuello y hombro izquierdo."""
     w = (L2((P[0] - 2.0) / 25.5, (P[2] - 112.0) / 25.5) - 1) * 25.5
     lower = np.maximum(-(P[0] + 22.0), P[2] - 96.0)
-    return np.maximum(np.minimum(w, lower), P[1] + 6.0)
+    return np.minimum(np.maximum(w, P[1] + 6.0), np.maximum(lower, P[1] - 1.0))
 
 
-BASE_DEPTH = 1.9
-add(lambda P: np.maximum(hair_sdf(P) + BASE_DEPTH, -cut_sdf(P)), (-46, -27, 66), (32, 37, 151), HAIR, 0.8)
+BASE_DEPTH = 2.4
+add(lambda P: np.maximum(smax(hair_sdf(P) + BASE_DEPTH, 84.0 - P[2], 3.0), -cut_sdf(P)),
+    (-46, -27, 66), (32, 37, 151), HAIR, 0.8)
 
-# ---- mechones: tubos ondulados que nacen en la raya y caen siguiendo la melena
-rng = np.random.default_rng(5)
+# ---- rizos en dos capas: una capa inferior densa que rellena y, encima,
+# ---- tirabuzones gruesos que nacen en la raya, se cruzan y cuelgan a distintas alturas
+rng = np.random.default_rng(11)
 zp = np.array([0.22, -0.14, 0.96]); zp /= np.linalg.norm(zp)          # raya (polo) ladeada
 xp = np.cross([0, 1, 0], zp); xp /= np.linalg.norm(xp)
 yp = np.cross(zp, xp)
+STEP = 0.55                                                            # mm entre esferas de un mechón
 
 
 def surf(dirs):
@@ -472,46 +475,78 @@ def normals(p, e=0.05):
     return g / np.linalg.norm(g, axis=1, keepdims=True)
 
 
-tiers = [(0.10, 7, 0.0), (0.32, 7, 0.5), (0.60, 14, 0.5), (1.05, 9, 0.25)]
-strands = []
-for th0, n, off in tiers:
-    for i in range(n):
-        strands.append((th0 + rng.uniform(-0.03, 0.03), 2 * np.pi * (i + off) / n + rng.uniform(-0.04, 0.04)))
-starts = np.array([s[0] for s in strands])
-c1, c2 = rng.uniform(0, 2 * np.pi, 2)
-n_sph = 0
-for k_str, (th0, ph) in enumerate(strands):
-    th = np.arange(th0, 2.9, 0.013)
+def make_lock(th0, ph, r0, wl0, A0, lift, n_amp, z_tip, n_active, k_blend):
+    """Un mechón: sigue la melena desde th0, ondula en hélice y termina colgando."""
+    th = np.arange(th0, 2.9, 0.016)
     dirs = (np.sin(th)[:, None] * (np.cos(ph) * xp + np.sin(ph) * yp) + np.cos(th)[:, None] * zp)
     pts = surf(dirs)
     nrm = normals(pts)
-    z_stop = rng.uniform(70.0, 77.0)
-    bad = (nrm[:, 2] < -0.8) | ((pts[:, 2] < z_stop) & (nrm[:, 2] < -0.3)) | (pts[:, 2] < 66.5)
+    z_free = rng.uniform(75.0, 83.0)
+    bad = (nrm[:, 2] < -0.15) | ((pts[:, 2] < z_free) & (nrm[:, 2] < 0.05)) | (pts[:, 2] < 72)
     end = int(np.argmax(bad)) if bad.any() else len(th)
-    if end < 8:
-        continue
+    if end < 10:
+        return 0
     pts, nrm, th = pts[:end], nrm[:end], th[:end]
     tang = np.gradient(pts, axis=0); tang /= np.linalg.norm(tang, axis=1, keepdims=True)
     lat = np.cross(nrm, tang); lat /= np.linalg.norm(lat, axis=1, keepdims=True)
+    spacing = 2 * np.pi * 34.0 * np.abs(np.sin(th)) / np.array([n_active(t) for t in th])
+    # tramo final colgante: cae en vertical y se recoge un poco hacia dentro
+    n_free = int(max(0.0, pts[-1][2] - z_tip) / STEP)
+    if n_free > 0:
+        n_h = nrm[-1].copy(); n_h[2] = 0; n_h /= np.linalg.norm(n_h)
+        p = pts[-1].copy(); extra = []
+        for i in range(n_free):
+            q = (i + 1) / n_free
+            d = tang[-1] * (1 - q) + np.array([0, 0, -1.0]) * q - n_h * 0.3 * q
+            p = p + d / np.linalg.norm(d) * STEP
+            extra.append(p.copy())
+        pts = np.vstack([pts, extra])
+        nrm = np.vstack([nrm, np.tile(n_h, (n_free, 1))])
+        lat = np.vstack([lat, np.tile(lat[-1], (n_free, 1))])
+        spacing = np.concatenate([spacing, np.full(n_free, spacing[-1])])
     s_len = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
-    r0 = rng.uniform(3.5, 3.9)
-    wl = 17.0 * rng.uniform(0.93, 1.07)
-    A0 = rng.uniform(3.2, 3.8)
-    phase = 2.2 * np.sin(2 * ph + c1) + 1.5 * np.sin(3 * ph + c2) + rng.uniform(-0.9, 0.9)
-    lift = 0.9 if (k_str % 2) else -0.6
+    L = s_len[-1]
+    a = rng.uniform(0, 2 * np.pi)
+    count = 0
     for j in range(len(pts)):
-        n_act = np.sum(starts <= th[j])
-        spacing = 2 * np.pi * 34.0 * abs(np.sin(th[j])) / n_act
-        amp = A0 * min(1.0, spacing / 6.5) * min(1.0, s_len[j] / 8.0)
-        a = 2 * np.pi * s_len[j] / wl + phase
-        r = r0 * min(1.0, 0.55 + s_len[j] / 12.0) * min(1.0, 0.6 + (s_len[-1] - s_len[j]) / 9.0)
-        c = pts[j] + nrm[j] * (-0.3 * r0 + lift + 0.5 * np.cos(a)) + lat[j] * amp * np.sin(a)
+        u = s_len[j] / L
+        if j:
+            a += 2 * np.pi * (s_len[j] - s_len[j - 1]) / (wl0 * (1 - 0.38 * u))   # rizo más cerrado hacia la punta
+        ramp = min(1.0, s_len[j] / 9.0)
+        amp = min(A0 * (0.55 + 0.45 * u), 0.5 * spacing[j] + 1.2) * ramp
+        tipq = max(0.0, (s_len[j] - (L - 7.0)) / 7.0)
+        r = r0 * min(1.0, 0.5 + s_len[j] / 10.0) * (1 - 0.2 * tipq)
+        off_n = -1.5 + (lift + 1.5) * ramp + n_amp * np.cos(a) * ramp + 1.3 * tipq ** 2
+        c = pts[j] + lat[j] * amp * np.sin(a) + nrm[j] * off_n
         q = (np.float32(c[0]), np.float32(c[1]), np.float32(c[2]))
         if float(cut_sdf(q)) < 0.4 * r:
             continue
-        add(lambda P, c=c, r=r: L3(P[0] - c[0], P[1] - c[1], P[2] - c[2]) - r, c - r, c + r, HAIR, 0.35)
-        n_sph += 1
-print("mechones:", len(strands), "esferas:", n_sph)
+        add(lambda P, c=c, r=r: L3(P[0] - c[0], P[1] - c[1], P[2] - c[2]) - r, c - r, c + r, HAIR, k_blend)
+        count += 1
+    LOCK_LOG.append((round(th0, 2), len(pts), count))
+    return count
+
+
+LOCK_LOG = []
+n_sph = 0
+# capa inferior: densa, rizo pequeño
+tiers = [(0.12, 8, 0.0), (0.30, 8, 0.5), (0.55, 16, 0.5), (0.95, 16, 0.25)]
+under = [(th0 + rng.uniform(-0.03, 0.03), 2 * np.pi * (i + off) / n + rng.uniform(-0.05, 0.05))
+         for th0, n, off in tiers for i in range(n)]
+u_starts = np.array([s[0] for s in under])
+for th0, ph in under:
+    n_sph += make_lock(th0, ph, rng.uniform(2.6, 2.9), rng.uniform(11, 14), 2.0, -1.6, 0.4,
+                       rng.uniform(75.0, 82.0), lambda t: max(1, np.sum(u_starts <= t)), 0.35)
+# capa superior: tirabuzones gruesos y sueltos
+upper_locks = [(0.15 + rng.uniform(-0.04, 0.04), 2 * np.pi * (i + 0.3) / 8 + rng.uniform(-0.12, 0.12)) for i in range(8)]
+upper_locks += [(rng.uniform(0.45, 1.25), 2 * np.pi * (i + 0.7) / 15 + rng.uniform(-0.12, 0.12)) for i in range(15)]
+o_starts = np.array([s[0] for s in upper_locks])
+for th0, ph in upper_locks:
+    n_sph += make_lock(th0, ph, rng.uniform(3.3, 4.1), rng.uniform(15, 21), rng.uniform(3.0, 4.2),
+                       rng.uniform(1.2, 2.2), 1.2, rng.uniform(70.0, 79.0),
+                       lambda t: max(1, np.sum(o_starts <= t)), 0.3)
+print("mechones:", len(under) + len(upper_locks), "esferas:", n_sph)
+if os.environ.get("LOCKS"): print(LOCK_LOG)
 
 # ================================================================== RAQUETA
 top = RK_TOP + RK_DIR * 1.6                       # extremo del mango (oculto dentro del puño)
