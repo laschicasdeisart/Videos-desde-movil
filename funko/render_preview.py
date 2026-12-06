@@ -46,8 +46,8 @@ for loc, energy in (((-300, -400, 400), 2.2e6), ((400, -200, 250), 1.2e6), ((0, 
                     ((-400, 150, 150), 9e5), ((0, -300, 40), 5e5)):
     ld = bpy.data.lights.new("l", 'POINT'); ld.energy = energy; ld.shadow_soft_size = 80
     lo = bpy.data.objects.new("l", ld); lo.location = loc; scene.collection.objects.link(lo)
-scene.render.resolution_x = 800
-scene.render.resolution_y = 1280
+scene.render.resolution_x = 1200
+scene.render.resolution_y = 1920
 scene.world = bpy.data.worlds.new("w")
 scene.world.use_nodes = True
 bg = scene.world.node_tree.nodes["Background"]
