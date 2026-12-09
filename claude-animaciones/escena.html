@@ -585,7 +585,16 @@ async function listo() {
   ].map(f => document.fonts.load(f, 'Aá💬')));
   return { TOTAL_FRAMES, FPS, FRAMES_POR_ESTILO };
 }
-window.render = render; window.listo = listo;
+// Clip suelto de un estilo (sin el marco de marca), a doble resolución: 1180×1800
+const solo = document.createElement('canvas'); solo.width = W * 2; solo.height = H * 2; solo.id = 'solo';
+function renderSolo(i, f) {
+  const c = solo.getContext('2d');
+  c.setTransform(2, 0, 0, 2, 0, 0); c.clearRect(0, 0, W, H);
+  c.save(); ESTILOS[i].dibuja(c, f, f * 12); c.restore();
+  return solo.toDataURL('image/png').split(',')[1];
+}
+window.render = render; window.listo = listo; window.renderSolo = renderSolo;
+window.nombres = () => ESTILOS.map(e => e.nombre);
 </script>
 </body>
 </html>
